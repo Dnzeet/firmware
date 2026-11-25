@@ -1,0 +1,44 @@
+name: Build Firmware
+on:
+  workflow_dispatch:
+    inputs:
+      pio_env:
+        description: PlatformIO environment
+        required: true
+      chip:
+        description: esp32 | esp32s2 | esp32s3 | esp32c3 | esp8266
+        required: true
+        default: esp32
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ inputs.pio_env }}-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio "esptool<5"
+      - run: pio run -e ${{ inputs.pio_env }}
+      - name: Collect binary
+        run: |
+          D=.pio/build/${{ inputs.pio_env }}
+          mkdir -p out
+          if [ "${{ inputs.chip }}" = "esp8266" ]; then
+            cp $D/firmware.bin out/firmware.bin
+          else
+            case "${{ inputs.chip }}" in
+              esp32s3|esp32c3) BL=0x0 ;;
+              *) BL=0x1000 ;;
+            esac
+            BOOT=$(find ~/.platformio/packages -name boot_app0.bin | head -n1)
+            python -m esptool --chip ${{ inputs.chip }} merge_bin -o out/firmware-merged.bin \
+              $BL $D/bootloader.bin 0x8000 $D/partitions.bin 0xe000 $BOOT 0x10000 $D/firmware.bin
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ inputs.pio_env }}
+          path: out/*.bin
