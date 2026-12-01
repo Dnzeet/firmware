@@ -137,7 +137,13 @@ void _post_setup_gpio() {
 **  Function: setBrightness
 **  set brightness value
 **********************************************************************/
-void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
+void _setBrightness(uint8_t brightval) {
+    if (brightval == 0) {
+        ledcWrite(TFT_BL, 0);
+        return;
+    }
+    hal_bright_set(TFT_BL, brightval);
+}
 
 /*********************************************************************
 ** Function: InputHandler
