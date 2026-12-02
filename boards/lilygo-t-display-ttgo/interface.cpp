@@ -74,7 +74,7 @@ void _setup_gpio() {
         (gpio_num_t)25, (gpio_num_t)27, (gpio_num_t)26, (gpio_num_t)38, (gpio_num_t)37, GPIO_NUM_NC
     }; // sck,miso,mosi,cs,gdo0,gdo2
     bruceConfigPins.NRF24_bus = {
-        (gpio_num_t)25, (gpio_num_t)27, (gpio_num_t)26, (gpio_num_t)32, (gpio_num_t)39
+        (gpio_num_t)25, (gpio_num_t)27, (gpio_num_t)26, (gpio_num_t)32, (gpio_num_t)17
     }; // sck,miso,mosi,cs(ss),ce
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {

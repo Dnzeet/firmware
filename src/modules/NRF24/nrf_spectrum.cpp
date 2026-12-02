@@ -15,12 +15,13 @@ String scanChannels(bool web) {
     String result = "{";
 
     uint8_t rpdValues[CHANNELS] = {0};
+    previousMillis = millis(); // Prevent screen dimming/sleep while spectrum is active
     digitalWrite(bruceConfigPins.NRF24_bus.io0, LOW);
 
     for (int i = 0; i < CHANNELS; i++) {
         NRFradio.setChannel(i);
         NRFradio.startListening();
-        delayMicroseconds(128);
+        delayMicroseconds(170); // 130us PLL settle + 40us RPD sample window
         NRFradio.stopListening();
 
         int rpd = NRFradio.testRPD() ? 1 : 0;
