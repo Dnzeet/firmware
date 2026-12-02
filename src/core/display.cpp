@@ -1456,19 +1456,18 @@ void drawBatteryStatus(uint8_t bat) {
     uint16_t barcolor = bruceConfig.priColor;
     if (bat < 16) barcolor = color = TFT_RED;
 
-    const int battH = STATUS_BAR_HEIGHT - (5 + BORDER_OFFSET_FROM_SCREEN_EDGE + FP * 2);
+    const int battH = STATUS_BAR_HEIGHT - (6 + BORDER_OFFSET_FROM_SCREEN_EDGE + FP * 2);
     const int battW = 2 * battH;
-    const int battY = BORDER_OFFSET_FROM_SCREEN_EDGE + FP;
-    const int battX = tftWidth - BORDER_OFFSET_FROM_SCREEN_EDGE - battW - FP;
-    const int insetX = FP;
-    const int insetY = FP;
-    const int barW = battW - 2 * insetX;
-    const int barH = battH - 2 * insetY;
-    const int textGap = FP + 3;
+    const int battY = BORDER_OFFSET_FROM_SCREEN_EDGE + 2 * FP;
+    const int battX = tftWidth - BORDER_OFFSET_FROM_SCREEN_EDGE - battW - 3 * FP;
+    const int inset = 2 * FP;
+    const int barW = battW - 2 * inset;
+    const int barH = battH - 2 * inset;
+    const int textGap = 2 * FP;
     const int textClearW = 4 * LW * FP + 4; // fits "100%" / "CHG"
 
-    tft.fillRect(battX - textGap - textClearW, battY, textClearW, battH + 1, bruceConfig.bgColor);
-    int textY = BORDER_PAD_X; // top-align with the clock/version text drawn at BORDER_PAD_X
+    tft.fillRect(battX - textGap - textClearW, battY, textClearW + textGap + battW, battH, bruceConfig.bgColor);
+    int textY = battY + (battH - LH * FP) / 2 + 1;
 
     tft.setTextSize(FP);
     if (charging) {
@@ -1480,19 +1479,19 @@ void drawBatteryStatus(uint8_t bat) {
     }
 
     tft.drawRoundRect(battX, battY, battW, battH, 2, color);
-    tft.fillRoundRect(battX + insetX, battY + insetY, barW * bat / 100, barH, 1, barcolor);
+    tft.fillRoundRect(battX + inset, battY + inset, barW * bat / 100, barH, 2, barcolor);
     tft.drawLine(
-        battX + insetX + barW / 3,
-        battY + insetY,
-        battX + insetX + barW / 3,
-        battY + insetY + barH,
+        battX + inset + barW / 3,
+        battY + inset,
+        battX + inset + barW / 3,
+        battY + inset + barH - 1,
         bruceConfig.bgColor
     );
     tft.drawLine(
-        battX + insetX + 2 * barW / 3,
-        battY + insetY,
-        battX + insetX + 2 * barW / 3,
-        battY + insetY + barH,
+        battX + inset + 2 * barW / 3,
+        battY + inset,
+        battX + inset + 2 * barW / 3,
+        battY + inset + barH - 1,
         bruceConfig.bgColor
     );
 }
