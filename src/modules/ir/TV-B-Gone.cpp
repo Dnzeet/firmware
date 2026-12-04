@@ -236,6 +236,24 @@ void sendRawCodeBatch(const RawIrCode *const *codes, uint8_t count, IRsend &irse
 }
 
 void StartTvBGone() {
+    checkIrTxPin();
+
+    // determine region
+    options = {
+        {"Region NA", [&]() { region = NA; }},
+        {"Region EU", [&]() { region = EU; }},
+    };
+    addOptionToMainMenu();
+
+    loopOptions(options);
+
+    if (!returnToMenu) {
+        check(SelPress);
+        StartTvBGoneForRegion(region);
+    }
+}
+
+void StartTvBGoneForRegion(uint8_t regionParam) {
     if (!init_ir_tx_mutex()) {
         displayRedStripe("Mutex init failed");
         delay(2000);
@@ -251,59 +269,47 @@ void StartTvBGone() {
     irsend.begin();
     setup_ir_pin(bruceConfigPins.irTx, OUTPUT);
 
-    // determine region
-    options = {
-        {"Region NA", [&]() { region = NA; }},
-        {"Region EU", [&]() { region = EU; }},
-    };
-    addOptionToMainMenu();
+    region = regionParam;
+    returnToMenu = false;
 
-    loopOptions(options);
+    // Send region-specific codes
+    if (region == NA) {
+        displayTextLine("Sending NA codes...");
+        sendParsedCodeBatch(NApowerCodes, num_NAcodes, irsend);
+    } else {
+        displayTextLine("Sending EU codes...");
+        sendParsedCodeBatch(EUpowerCodes, num_EUcodes, irsend);
+    }
+
+    // Send universal parsed codes if user didn't stop
+    if (!returnToMenu) {
+        displayTextLine("Sending universal parsed codes...");
+        sendParsedCodeBatch(UniversalParsedCodes, num_UniversalParsedCodes, irsend);
+    }
+
+    // Send universal raw codes if user didn't stop
+    if (!returnToMenu) {
+        displayTextLine("Sending universal raw codes...");
+        sendRawCodeBatch(UniversalRawCodes, num_UniversalRawCodes, irsend);
+    }
+
+    // Ensure final progress is shown
+    progressHandler(1, 1);
 
     if (!returnToMenu) {
-        bool endingEarly = false;
+        displayTextLine("All codes sent!");
+        delay_ten_us(MAX_WAIT_TIME);
+        delay_ten_us(MAX_WAIT_TIME);
+    } else {
+        displayRedStripe("User Stopped");
+        delay(2000);
+    }
 
-        check(SelPress);
-
-        // Send region-specific codes
-        if (region == NA) {
-            displayTextLine("Sending NA codes...");
-            sendParsedCodeBatch(NApowerCodes, num_NAcodes, irsend);
-        } else {
-            displayTextLine("Sending EU codes...");
-            sendParsedCodeBatch(EUpowerCodes, num_EUcodes, irsend);
-        }
-
-        // Send universal parsed codes if user didn't stop
-        if (!returnToMenu) {
-            displayTextLine("Sending universal parsed codes...");
-            sendParsedCodeBatch(UniversalParsedCodes, num_UniversalParsedCodes, irsend);
-        }
-
-        // Send universal raw codes if user didn't stop
-        if (!returnToMenu) {
-            displayTextLine("Sending universal raw codes...");
-            sendRawCodeBatch(UniversalRawCodes, num_UniversalRawCodes, irsend);
-        }
-
-        // Ensure final progress is shown
-        progressHandler(1, 1);
-
-        if (!returnToMenu) {
-            displayTextLine("All codes sent!");
-            delay_ten_us(MAX_WAIT_TIME);
-            delay_ten_us(MAX_WAIT_TIME);
-        } else {
-            displayRedStripe("User Stopped");
-            delay(2000);
-        }
-
-        // turnoff LED
-        digitalWrite(bruceConfigPins.irTx, LED_OFF);
+    // turnoff LED
+    digitalWrite(bruceConfigPins.irTx, LED_OFF);
 
 #ifdef USE_BOOST
-        /// DISABLE 5V OUTPUT
-        hal_pmic_disable_otg();
+    /// DISABLE 5V OUTPUT
+    hal_pmic_disable_otg();
 #endif
-    }
 }

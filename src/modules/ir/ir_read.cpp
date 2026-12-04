@@ -268,27 +268,32 @@ void IrRead::discard_signal() {
     begin();
 }
 
-void IrRead::emulate_signal() {
-    IRCode code;
+void IrRead::buildCodeFromResult(IRCode &code) {
     if (raw) {
         code.type = "raw";
         code.frequency = IR_FREQUENCY;
         code.data = _captured_raw_signal;
-    } else {
-        code.type = "parsed";
-        code.protocol = getParsedProtocolName(results);
-        code.address = uint32ToString(results.address);
-        code.command = (results.decode_type == decode_type_t::NEC)
-            ? uint32ToString(necCommandWithInverse(results.command))
-            : uint32ToString(results.command);
-        code.bits = results.bits;
-        code.data = resultToHexidecimal(&results);
-        if (code.protocol == "") {
-            code.type = "raw";
-            code.frequency = IR_FREQUENCY;
-            code.data = _captured_raw_signal;
-        }
+        return;
     }
+
+    code.type = "parsed";
+    code.protocol = getParsedProtocolName(results);
+    code.address = uint32ToString(results.address);
+    code.command = (results.decode_type == decode_type_t::NEC)
+        ? uint32ToString(necCommandWithInverse(results.command))
+        : uint32ToString(results.command);
+    code.bits = results.bits;
+    code.data = resultToHexidecimal(&results);
+    if (code.protocol == "") {
+        code.type = "raw";
+        code.frequency = IR_FREQUENCY;
+        code.data = _captured_raw_signal;
+    }
+}
+
+void IrRead::emulate_signal() {
+    IRCode code;
+    buildCodeFromResult(code);
     sendIRCommand(&code);
     if (code.type == "parsed" &&
         (code.protocol == "RC5" || code.protocol == "RC5X" || code.protocol == "RC6")) {
@@ -300,6 +305,33 @@ void IrRead::emulate_signal() {
     tft.setTextSize(FP);
     padprintln("Signal emulated!");
     display_btn_options();
+}
+
+bool IrRead::captureOneSignal(IRCode &outCode) {
+    begin(); // draws its own "Waiting for signal..." prompt
+
+    _read_signal = false;
+    bool captured = false;
+    while (!_read_signal) {
+        if (check(EscPress)) {
+            while (check(EscPress)) delay(10);
+            break;
+        }
+        read_signal(); // sets _read_signal = true and fills results/raw on capture
+        if (_read_signal) {
+            captured = true;
+            break;
+        }
+        delay(10);
+    }
+
+    if (captured) { buildCodeFromResult(outCode); }
+
+    irrecv.disableIRIn();
+#ifdef USE_BOOST
+    hal_pmic_disable_otg();
+#endif
+    return captured;
 }
 
 void IrRead::save_signal() {

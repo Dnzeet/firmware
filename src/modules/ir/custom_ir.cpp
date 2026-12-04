@@ -1,5 +1,6 @@
 #include "custom_ir.h"
-#include "TV-B-Gone.h" // for checkIrTxPin()
+#include "TV-B-Gone.h" // for checkIrTxPin(), StartTvBGoneForRegion()
+#include "ir_read.h"   // for IrRead::captureOneSignal()
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "core/sd_functions.h"
@@ -652,15 +653,13 @@ void sendRawCommand(uint16_t frequency, String rawData, bool hideDefaultUI) {
     digitalWrite(bruceConfigPins.irTx, LED_OFF);
 }
 
-bool chooseCmdIrFile(FS *fs, const String &filepath) {
-    checkIrTxPin();
+namespace {
+
+// Parses up to 100 commands from an .ir file into the global `codes` vector.
+// Returns false if the file could not be opened.
+bool parseIrFileToCodes(FS *fs, const String &filepath) {
     resetCodesArray();
-    int total_codes = 0;
-    File databaseFile;
-
-    returnToMenu = true;
-
-    databaseFile = fs->open(filepath, FILE_READ);
+    File databaseFile = fs->open(filepath, FILE_READ);
     drawMainBorder();
 
     if (!databaseFile) {
@@ -669,16 +668,15 @@ bool chooseCmdIrFile(FS *fs, const String &filepath) {
     }
     Serial.println("Opened IR file.");
 
-    setup_ir_pin(bruceConfigPins.irTx, OUTPUT);
-
-    // Mode to choose and send command by command (limitted to 100 commands)
+    int total_codes = 0;
     String line;
     String txt;
     codes.push_back(new IRCode());
 
     while (databaseFile.available() && total_codes < 100) {
         line = databaseFile.readStringUntil('\n');
-        txt = line.substring(line.indexOf(":") + 1);
+        int colonIdx = line.indexOf(':');
+        txt = (colonIdx >= 0) ? line.substring(colonIdx + 1) : "";
         txt.trim();
 
         if (line.startsWith("name:")) {
@@ -686,26 +684,56 @@ bool chooseCmdIrFile(FS *fs, const String &filepath) {
                 total_codes++;
                 codes.push_back(new IRCode());
             }
-            // save signal name
             codes[total_codes]->name = txt;
             codes[total_codes]->filepath = txt + " " + filepath.substring(1 + filepath.lastIndexOf("/"));
-        }
-
-        if (line.startsWith("type:")) codes[total_codes]->type = txt;
-        if (line.startsWith("protocol:")) codes[total_codes]->protocol = txt;
-        if (line.startsWith("address:")) codes[total_codes]->address = txt;
-        if (line.startsWith("frequency:")) codes[total_codes]->frequency = txt.toInt();
-        if (line.startsWith("bits:")) codes[total_codes]->bits = txt.toInt();
-        if (line.startsWith("command:")) codes[total_codes]->command = txt;
-        if (line.startsWith("data:") || line.startsWith("value:") || line.startsWith("state:")) {
+        } else if (line.startsWith("type:")) {
+            codes[total_codes]->type = txt;
+        } else if (line.startsWith("protocol:")) {
+            codes[total_codes]->protocol = txt;
+        } else if (line.startsWith("address:")) {
+            codes[total_codes]->address = txt;
+        } else if (line.startsWith("frequency:")) {
+            codes[total_codes]->frequency = txt.toInt();
+        } else if (line.startsWith("bits:")) {
+            codes[total_codes]->bits = txt.toInt();
+        } else if (line.startsWith("command:")) {
+            codes[total_codes]->command = txt;
+        } else if (line.startsWith("data:") || line.startsWith("value:") || line.startsWith("state:")) {
             codes[total_codes]->data = txt;
-        }
-
-        if (line.startsWith("#") && total_codes < codes.size() && codes[total_codes]->name != "") {
+        } else if (line.startsWith("#") && total_codes < (int)codes.size() && codes[total_codes]->name != "") {
             total_codes++;
             codes.push_back(new IRCode());
         }
     }
+    databaseFile.close();
+    return true;
+}
+
+// Handles short vs long EscPress after loopOptions() returns without running a lambda.
+// Returns true if long-press (>= 2s) -> go to main menu; false -> go back one level.
+bool checkLongEscToMainMenu() {
+    unsigned long pressStart = millis();
+    bool longPress = false;
+    while (check(EscPress)) {
+        if (millis() - pressStart >= 2000) {
+            longPress = true;
+            break;
+        }
+        delay(10);
+    }
+    while (check(EscPress)) delay(10);
+    return longPress;
+}
+
+} // namespace
+
+bool chooseCmdIrFile(FS *fs, const String &filepath) {
+    checkIrTxPin();
+    returnToMenu = true;
+
+    if (!parseIrFileToCodes(fs, filepath)) return false;
+
+    setup_ir_pin(bruceConfigPins.irTx, OUTPUT);
 
     options = {};
     bool exit = false;
@@ -726,7 +754,6 @@ bool chooseCmdIrFile(FS *fs, const String &filepath) {
                            exit = true;
                            goToMainMenu = true;
                        }});
-    databaseFile.close();
 
 #ifdef USE_BOOST /// DISABLE 5V OUTPUT
     hal_pmic_disable_otg();
@@ -740,38 +767,403 @@ bool chooseCmdIrFile(FS *fs, const String &filepath) {
 
         if (exit) break;
 
-        // loopOptions returned without any lambda running → EscPress was consumed internally
-        // Treat it like a back button press
         if (!actionTaken) {
-            // Distinguish short vs long press by checking if button is still held
-            unsigned long pressStart = millis();
-            bool longPress = false;
-            while (check(EscPress)) { // button still physically held
-                if (millis() - pressStart >= 2000) {
-                    longPress = true;
-                    break;
-                }
-                delay(10);
-            }
-            while (check(EscPress)) delay(10); // wait for release
-
-            if (longPress) goToMainMenu = true;
-            // Short (or already released): goToMainMenu stays false → back to file browser
+            goToMainMenu = checkLongEscToMainMenu();
             break;
         }
     }
     options.clear();
     resetCodesArray();
-    // Flush any residual EscPress
     delay(100);
     while (check(EscPress)) delay(10);
 
-    if (!goToMainMenu) {
-        // Short press: going back to file browser, NOT to main menu
-        // Reset returnToMenu so loopOptions chain doesn't cascade-exit everything
-        returnToMenu = false;
-    }
-    // true  = go to main menu (long press or "Main Menu" item selected)
-    // false = go back to file browser (short Esc press)
+    if (!goToMainMenu) { returnToMenu = false; }
     return goToMainMenu;
+}
+
+int pickCmdIrFile(FS *fs, const String &filepath, IRCode &outCode) {
+    checkIrTxPin();
+    returnToMenu = true;
+
+    if (!parseIrFileToCodes(fs, filepath)) return 1;
+
+    options = {};
+    bool exit = false;
+    bool goToMainMenu = false;
+    bool actionTaken = false;
+    bool picked = false;
+    IRCode *selected = nullptr;
+
+    for (auto code : codes) {
+        if (code->name != "") {
+            options.push_back({code->name.c_str(), [code, &actionTaken, &picked, &selected, &exit]() {
+                                   actionTaken = true;
+                                   picked = true;
+                                   selected = code;
+                                   exit = true;
+                               }});
+        }
+    }
+    options.push_back({"Main Menu", [&]() {
+                           actionTaken = true;
+                           exit = true;
+                           goToMainMenu = true;
+                       }});
+
+    int idx = 0;
+    while (1) {
+        actionTaken = false;
+        idx = loopOptions(options, idx);
+
+        if (exit) break;
+
+        if (!actionTaken) {
+            goToMainMenu = checkLongEscToMainMenu();
+            break;
+        }
+    }
+
+    if (picked && selected != nullptr) { outCode = IRCode(selected); }
+
+    options.clear();
+    resetCodesArray();
+    delay(100);
+    while (check(EscPress)) delay(10);
+
+    if (!goToMainMenu) { returnToMenu = false; }
+
+    if (picked) return 0;
+    return goToMainMenu ? 2 : 1;
+}
+
+// ============================================================
+//  IR Timed Transmit
+//  Pick a source (Custom IR file / TV-B-Gone / Record New Signal),
+//  pick a delay, then wait -- the pick fires automatically once the
+//  countdown reaches zero. ESC during the countdown cancels cleanly.
+// ============================================================
+
+namespace {
+
+enum class TimedIrSource { NONE, CUSTOM_FILE_ALL, CUSTOM_FILE_CMD, TVBGONE, RECORDED };
+
+// Picks a recent IR code into outCode without transmitting it immediately.
+bool pickRecentIrCode(IRCode &outCode) {
+    options = {};
+    bool picked = false;
+    IRCode *selected = nullptr;
+
+    for (auto recent_ircode : recent_ircodes) {
+        if (recent_ircode->filepath == "") continue;
+        options.push_back({recent_ircode->filepath.c_str(), [recent_ircode, &selected, &picked]() {
+                               selected = recent_ircode;
+                               picked = true;
+                           }});
+    }
+
+    if (options.empty()) {
+        displayRedStripe("No recent IR codes");
+        delay(1200);
+        return false;
+    }
+
+    options.push_back({"Menu", yield});
+    loopOptions(options);
+    options.clear();
+
+    if (picked && selected != nullptr) {
+        outCode = IRCode(selected);
+        return true;
+    }
+    return false;
+}
+
+// Truncates a label to fit cleanly inside the bordered screen at the active text size.
+String fitDisplayLabel(const String &text, int maxWidthPx) {
+    if (tft.textWidth(text.c_str()) <= maxWidthPx) return text;
+    String out = text;
+    while (out.length() > 3 && tft.textWidth((out + "...").c_str()) > maxWidthPx) {
+        out.remove(out.length() - 1);
+    }
+    return out + "...";
+}
+
+String formatDurationHuman(int totalSeconds) {
+    int mins = totalSeconds / 60;
+    int secs = totalSeconds % 60;
+    if (mins > 0 && secs > 0) return String(mins) + "m " + String(secs) + "s";
+    if (mins > 0) return String(mins) + " min";
+    return String(secs) + " sec";
+}
+
+// Shows a delay picker (presets + custom min/sec) and returns seconds, or -1 if
+// the user backed out.
+int pickDelaySeconds() {
+    int seconds = -1;
+    enum class CustomUnit { NONE, MINUTES, SECONDS } customUnit = CustomUnit::NONE;
+
+    options = {
+        {"1 minute",       [&]() { seconds = 60; }                  },
+        {"5 minutes",      [&]() { seconds = 5 * 60; }              },
+        {"10 minutes",     [&]() { seconds = 10 * 60; }             },
+        {"20 minutes",     [&]() { seconds = 20 * 60; }             },
+        {"30 minutes",     [&]() { seconds = 30 * 60; }             },
+        {"60 minutes",     [&]() { seconds = 60 * 60; }             },
+        {"Custom (min)...",[&]() { customUnit = CustomUnit::MINUTES; }},
+        {"Custom (sec)...",[&]() { customUnit = CustomUnit::SECONDS; }},
+    };
+    loopOptions(options);
+
+    if (customUnit == CustomUnit::MINUTES) {
+        String txt = num_keyboard("10", 3, "Minutes (1-999):");
+        if (txt == "\x1B" || txt == "") return -1;
+        int m = txt.toInt();
+        if (m <= 0) return -1;
+        seconds = m * 60;
+    } else if (customUnit == CustomUnit::SECONDS) {
+        String txt = num_keyboard("30", 4, "Seconds (1-9999):");
+        if (txt == "\x1B" || txt == "") return -1;
+        int s = txt.toInt();
+        if (s <= 0) return -1;
+        seconds = s;
+    }
+    return seconds;
+}
+
+// Blocking countdown with a live progress bar. ESC cancels (returns false).
+// Returns true once the full duration has elapsed.
+bool runCountdown(int totalSeconds, const String &label) {
+    unsigned long startMs = millis();
+    unsigned long totalMs = (unsigned long)totalSeconds * 1000UL;
+    unsigned long endMs = startMs + totalMs;
+    int lastShown = -1;
+
+    int barX = 20, barY = tftHeight - 30, barW = tftWidth - 40, barH = 14;
+
+    drawMainBorder();
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.setTextSize(FM);
+    tft.drawCentreString(fitDisplayLabel(label, tftWidth - 20), tftWidth / 2, 26, 1);
+    tft.setTextSize(FP);
+    tft.setCursor(barX, barY + barH + 4);
+    tft.println("ESC to cancel");
+    tft.drawRect(barX, barY, barW, barH, bruceConfig.priColor);
+
+    while (true) {
+        if (check(EscPress)) {
+            while (check(EscPress)) delay(10);
+            return false;
+        }
+
+        long leftMs = (long)(endMs - millis());
+        if (leftMs <= 0) break;
+
+        int leftSec = (leftMs + 999) / 1000;
+        if (leftSec != lastShown) {
+            lastShown = leftSec;
+
+            char buf[20];
+            if (leftSec >= 3600) {
+                int hh = leftSec / 3600;
+                int mm = (leftSec % 3600) / 60;
+                int ss = leftSec % 60;
+                snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hh, mm, ss);
+            } else {
+                int mm = leftSec / 60;
+                int ss = leftSec % 60;
+                snprintf(buf, sizeof(buf), "%02d:%02d", mm, ss);
+            }
+
+            tft.fillRect(10, 48, tftWidth - 20, 40, bruceConfig.bgColor);
+            tft.setTextSize(leftSec >= 3600 ? 2 : 3);
+            tft.drawCentreString(buf, tftWidth / 2, 55, 1);
+            tft.setTextSize(FP);
+
+            float prog = (totalSeconds > 0) ? (float)(totalSeconds - leftSec) / (float)totalSeconds : 1.0f;
+            int fillW = (int)((barW - 2) * prog);
+            if (fillW > 0) tft.fillRect(barX + 1, barY + 1, fillW, barH - 2, bruceConfig.priColor);
+        }
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+
+    // Fill progress bar to 100% upon completion
+    tft.fillRect(barX + 1, barY + 1, barW - 2, barH - 2, bruceConfig.priColor);
+    return true;
+}
+
+// ---- branch: Custom IR file --------------------------------------
+bool pickCustomIrSource(TimedIrSource &source, FS *&fs, String &filepath, IRCode &code) {
+    checkIrTxPin();
+    fs = NULL;
+    bool pickedRecent = false;
+
+    options = {
+        {"Recent",   [&]() { pickedRecent = true; }},
+        {"LittleFS", [&]() { fs = &LittleFS; }    },
+        {"Menu",     yield                        },
+    };
+    if (setupSdCard()) options.insert(options.begin(), {"SD Card", [&]() { fs = &SD; }});
+    loopOptions(options);
+
+    if (pickedRecent) {
+        if (pickRecentIrCode(code)) {
+            source = TimedIrSource::CUSTOM_FILE_CMD;
+            return true;
+        }
+        return false;
+    }
+
+    if (fs == NULL) return false;
+
+    if (!(*fs).exists("/BruceIR")) (*fs).mkdir("/BruceIR");
+    String startPath = "/BruceIR";
+
+    while (true) {
+        filepath = loopSD(*fs, true, "IR", startPath);
+        if (filepath == "") return false;
+
+        startPath = filepath.substring(0, filepath.lastIndexOf('/'));
+        if (startPath == "") startPath = "/";
+
+        bool spamAll = false;
+        bool exitPicked = false;
+        options = {
+            {"Choose cmd", [&]() { spamAll = false; }   },
+            {"Spam all",   [&]() { spamAll = true; }    },
+            {"Menu",       [&]() { exitPicked = true; } },
+        };
+        loopOptions(options);
+        if (exitPicked) return false;
+
+        if (spamAll) {
+            source = TimedIrSource::CUSTOM_FILE_ALL;
+            return true;
+        }
+
+        int result = pickCmdIrFile(fs, filepath, code);
+        if (result == 0) {
+            source = TimedIrSource::CUSTOM_FILE_CMD;
+            return true;
+        }
+        if (result == 2) return false;
+    }
+}
+
+// ---- branch: TV-B-Gone ---------------------------------------------
+bool pickTvBGoneRegion(uint8_t &region) {
+    bool picked = false;
+    options = {
+        {"Region NA", [&]() { region = 1; picked = true; }}, // matches NA in TV-B-Gone.cpp
+        {"Region EU", [&]() { region = 0; picked = true; }}, // matches EU in TV-B-Gone.cpp
+        {"Menu",      yield                                },
+    };
+    loopOptions(options);
+    return picked;
+}
+
+// ---- branch: Record New Signal --------------------------------------
+bool recordNewSignal(IRCode &code) {
+    IrRead irReader(true /* headless: skip its own source-type menu */);
+    return irReader.captureOneSignal(code);
+}
+
+} // namespace
+
+void timedIrTransmitMenu() {
+    TimedIrSource source = TimedIrSource::NONE;
+    FS *fs = NULL;
+    String filepath = "";
+    IRCode code;
+    uint8_t region = 1;
+
+    bool ready = false;
+    options = {
+        {"Custom IR File",    [&]() { ready = pickCustomIrSource(source, fs, filepath, code); }},
+        {"TV-B-Gone",
+         [&]() {
+             ready = pickTvBGoneRegion(region);
+             if (ready) source = TimedIrSource::TVBGONE;
+         }                                                                                      },
+        {"Record New Signal",
+         [&]() {
+             ready = recordNewSignal(code);
+             if (ready) source = TimedIrSource::RECORDED;
+         }                                                                                      },
+    };
+    addOptionToMainMenu();
+    loopOptions(options);
+
+    if (!ready || source == TimedIrSource::NONE) return;
+
+    int totalSeconds = pickDelaySeconds();
+    if (totalSeconds <= 0) return;
+
+    String label;
+    switch (source) {
+        case TimedIrSource::CUSTOM_FILE_ALL: {
+            int slash = filepath.lastIndexOf('/');
+            label = "All: " + (slash >= 0 ? filepath.substring(slash + 1) : filepath);
+            break;
+        }
+        case TimedIrSource::CUSTOM_FILE_CMD:
+            label = "Cmd: " + (code.name.length() ? code.name : code.filepath);
+            break;
+        case TimedIrSource::TVBGONE:
+            label = region == 1 ? "TV-B-Gone (NA)" : "TV-B-Gone (EU)";
+            break;
+        case TimedIrSource::RECORDED:
+            label = "Recorded signal";
+            break;
+        default: label = ""; break;
+    }
+
+    // Confirmation screen
+    drawMainBorder();
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.setTextSize(FP);
+    tft.setCursor(10, 30);
+    tft.println(fitDisplayLabel(label, tftWidth - 20));
+    tft.println("Delay: " + formatDurationHuman(totalSeconds));
+    tft.println("");
+    tft.println("Will fire automatically.");
+    tft.println("SEL=start  ESC=cancel");
+
+    while (true) {
+        if (check(SelPress)) {
+            while (check(SelPress)) delay(10);
+            break;
+        }
+        if (check(EscPress)) {
+            while (check(EscPress)) delay(10);
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+
+    bool completed = runCountdown(totalSeconds, label);
+
+    drawMainBorder();
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    if (!completed) {
+        displayRedStripe("Cancelled");
+        delay(1200);
+        return;
+    }
+
+    tft.setTextSize(FM);
+    tft.drawCentreString("Firing...", tftWidth / 2, 50, 1);
+
+    switch (source) {
+        case TimedIrSource::CUSTOM_FILE_ALL: txIrFile(fs, filepath); break;
+        case TimedIrSource::CUSTOM_FILE_CMD:
+        case TimedIrSource::RECORDED:        sendIRCommand(&code, true); break;
+        case TimedIrSource::TVBGONE:         StartTvBGoneForRegion(region); break;
+        default: break;
+    }
+
+    drawMainBorder();
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.setTextSize(FM);
+    tft.drawCentreString("Done!", tftWidth / 2, 50, 1);
+    delay(1200);
 }

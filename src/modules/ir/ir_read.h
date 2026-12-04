@@ -12,6 +12,9 @@ public:
     void quickLoop();
 
     String loop_headless(int max_loops);
+    // Blocking single-signal capture for callers like IR Timed Transmit.
+    // Returns true with outCode populated, or false if the user pressed ESC.
+    bool captureOneSignal(IRCode &outCode);
 
 private:
     bool _read_signal = false;
@@ -40,6 +43,7 @@ private:
     bool write_file(String filename, FS *fs);
     String parse_raw_signal();
     String parse_state_signal();
+    void buildCodeFromResult(IRCode &code);
 
     std::vector<String> quickButtonsTV = {"POWER", "UP",   "DOWN", "LEFT",  "RIGHT", "OK",       "SOURCES",
                                           "VOL+",  "VOL-", "CHA+", "CHA-",  "MUTE",  "SETTINGS", "NETFLIX",
