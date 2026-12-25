@@ -114,10 +114,14 @@ void nrf_jammer() {
 
         drawMainBorder();
 
-        NRFSerial.println("RADIOS");
-        vTaskDelay(50 / portTICK_PERIOD_MS);
+        if ((CHECK_NRF_UART(mode)) || (CHECK_NRF_BOTH(mode))) {
+            NRFSerial.println("RADIOS");
+            vTaskDelay(50 / portTICK_PERIOD_MS);
+        }
 
         while (true) {
+            previousMillis = millis(); // Prevent screen dimming/sleep while jammer is active
+
             if (millis() - jamStartMs >= NRF_SAFETY_TIMEOUT_MS) {
                 safetyTimeoutReached = true;
                 break;

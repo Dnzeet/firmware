@@ -1,6 +1,7 @@
 #include "nrf_common.h"
 #include "../../core/bus_HAL.h"
 #include "../../core/mykeyboard.h"
+#include <driver/gpio.h>
 
 RF24 NRFradio(bruceConfigPins.NRF24_bus.io0, bruceConfigPins.NRF24_bus.cs);
 HardwareSerial NRFSerial = HardwareSerial(2); // Uses UART2 for External NRF's
@@ -42,6 +43,28 @@ bool nrf_start(NRF24_MODE mode) {
     };
 
     if (!CHECK_NRF_SPI(mode)) return result;
+
+    // On classic ESP32, GPIOs 34-39 are input-only: NRFradio.begin() only checks
+    // SPI register access and can falsely succeed even when CE can never be
+    // driven HIGH, leaving Spectrum and Jammer completely dead.
+    if (bruceConfigPins.NRF24_bus.io0 == GPIO_NUM_NC ||
+        !GPIO_IS_VALID_OUTPUT_GPIO(bruceConfigPins.NRF24_bus.io0)) {
+        Serial.printf(
+            "[NRF24] Invalid CE pin %d (input-only or not output-capable)\n",
+            (int)bruceConfigPins.NRF24_bus.io0
+        );
+        displayError("NRF24 CE pin invalid", true);
+        return false;
+    }
+    if (bruceConfigPins.NRF24_bus.cs == GPIO_NUM_NC ||
+        !GPIO_IS_VALID_OUTPUT_GPIO(bruceConfigPins.NRF24_bus.cs)) {
+        Serial.printf(
+            "[NRF24] Invalid CS pin %d (input-only or not output-capable)\n",
+            (int)bruceConfigPins.NRF24_bus.cs
+        );
+        displayError("NRF24 CS pin invalid", true);
+        return false;
+    }
 
     // Always re-assert CE LOW and CS HIGH before begin() — these pins
     // may have been left in an indeterminate state by the previous session,

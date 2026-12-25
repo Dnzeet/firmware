@@ -29,7 +29,7 @@ String scanChannels(bool web) {
         rpdValues[i] = channel[i];
     }
 
-    digitalWrite(bruceConfigPins.NRF24_bus.io0, HIGH);
+    digitalWrite(bruceConfigPins.NRF24_bus.io0, LOW);
 
     if (web) {
         for (int i = 0; i < CHANNELS; i++) {
