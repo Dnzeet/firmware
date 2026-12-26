@@ -4,7 +4,9 @@
 #include "nrf_common.h"
 #include <globals.h>
 
+#if !defined(ARDUINO_M5STACK_CARDPUTER)
 static constexpr unsigned long NRF_SAFETY_TIMEOUT_MS = 30000UL;
+#endif
 
 static void shuffleChannels(uint8_t *arr, size_t count) {
     for (size_t i = count - 1; i > 0; i--) {
@@ -93,8 +95,14 @@ void nrf_jammer() {
         int hopIndex = 0;
         bool redraw = true;
         bool need_reshuffle = true;
+#if !defined(ARDUINO_M5STACK_CARDPUTER)
         bool safetyTimeoutReached = false;
         unsigned long jamStartMs = millis();
+#endif
+#if defined(ARDUINO_M5STACK_CARDPUTER)
+        bool paused = false;
+        unsigned long lastPauseToggleMs = 0;
+#endif
         uint8_t shuffled_idx[124];
         if (CHECK_NRF_SPI(mode)) {
             NRFradio.setPALevel(RF24_PA_MAX);
@@ -122,10 +130,12 @@ void nrf_jammer() {
         while (true) {
             previousMillis = millis(); // Prevent screen dimming/sleep while jammer is active
 
+#if !defined(ARDUINO_M5STACK_CARDPUTER)
             if (millis() - jamStartMs >= NRF_SAFETY_TIMEOUT_MS) {
                 safetyTimeoutReached = true;
                 break;
             }
+#endif
 
             if ((CHECK_NRF_UART(mode)) || (CHECK_NRF_BOTH(mode))) {
                 if (OnX == 0) {
@@ -148,7 +158,15 @@ void nrf_jammer() {
             if (redraw) {
                 drawMainBorderWithTitle("NRF JAMMER", false);
                 printSubtitle("NRF function Jammer");
+#if defined(ARDUINO_M5STACK_CARDPUTER)
+                if (paused) {
+                    padprintln("STATUS : PAUSED        ");
+                } else {
+                    padprintln("STATUS : " + String(NRFOnline) + " ACTIVE");
+                }
+#else
                 padprintln("STATUS : " + String(NRFOnline) + " ACTIVE");
+#endif
                 String _modeName = String(modes[modeIndex].name) + "            ";
                 _modeName = _modeName.substring(0, 13);
                 padprintln("MODE : " + _modeName);
@@ -156,17 +174,70 @@ void nrf_jammer() {
                 padprintln("");
                 padprintln("> Switch Mode: Next/Prev");
                 padprintln("> Hop Mode: Sel");
+#if defined(ARDUINO_M5STACK_CARDPUTER)
+                padprintln("> Pause: p | Exit: Esc");
+#else
                 padprintln("> Exit: Esc");
+#endif
 
                 tft.drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 5, bruceConfig.priColor);
                 if ((CHECK_NRF_UART(mode)) || (CHECK_NRF_BOTH(mode))) {
+#if defined(ARDUINO_M5STACK_CARDPUTER)
+                    if (paused) {
+                        NRFSerial.println("OFF");
+                    } else {
+                        String Mode = modes[modeIndex].name;
+                        Mode.replace(" ", "");
+                        NRFSerial.println(Mode);
+                    }
+#else
                     String Mode = modes[modeIndex].name;
                     Mode.replace(" ", "");
                     NRFSerial.println(Mode);
+#endif
                 }
                 redraw = false;
             }
 
+#if defined(ARDUINO_M5STACK_CARDPUTER)
+            if (!paused) {
+                hopIndex++;
+                if (hopIndex >= (int)modes[modeIndex].count) {
+                    hopIndex = 0;
+                    need_reshuffle = true;
+                }
+                uint8_t ch_idx;
+                if (hopping_mode == 1) {
+                    if (need_reshuffle) {
+                        size_t cnt = modes[modeIndex].count;
+                        for (size_t i = 0; i < cnt; i++) shuffled_idx[i] = i;
+                        shuffleChannels(shuffled_idx, cnt);
+                        need_reshuffle = false;
+                    }
+                    ch_idx = shuffled_idx[hopIndex];
+                } else {
+                    ch_idx = hopIndex;
+                }
+                if (CHECK_NRF_SPI(mode)) { NRFradio.setChannel(modes[modeIndex].channels[ch_idx]); }
+            } else {
+                vTaskDelay(10 / portTICK_PERIOD_MS);
+            }
+
+            char pressedLetter = checkLetterShortcutPress();
+            if ((pressedLetter == 'p' || pressedLetter == 'P') && (millis() - lastPauseToggleMs > 300)) {
+                lastPauseToggleMs = millis();
+                paused = !paused;
+                if (CHECK_NRF_SPI(mode)) {
+                    if (paused) {
+                        NRFradio.stopConstCarrier();
+                    } else {
+                        NRFradio.setPALevel(RF24_PA_MAX);
+                        NRFradio.startConstCarrier(RF24_PA_MAX, modes[modeIndex].channels[hopIndex]);
+                    }
+                }
+                redraw = true;
+            }
+#else
             hopIndex++;
             if (hopIndex >= (int)modes[modeIndex].count) {
                 hopIndex = 0;
@@ -185,6 +256,7 @@ void nrf_jammer() {
                 ch_idx = hopIndex;
             }
             if (CHECK_NRF_SPI(mode)) { NRFradio.setChannel(modes[modeIndex].channels[ch_idx]); }
+#endif
 
             if (check(NextPress)) {
                 modeIndex++;
@@ -217,7 +289,9 @@ void nrf_jammer() {
         }
         if ((CHECK_NRF_UART(mode)) || (CHECK_NRF_BOTH(mode))) { NRFSerial.println("OFF"); }
 
+#if !defined(ARDUINO_M5STACK_CARDPUTER)
         if (safetyTimeoutReached) { displayWarning("Safety timeout (30s) reached", true); }
+#endif
 
     } else {
         displayError("NRF24 not found", true);
