@@ -1,6 +1,8 @@
 #include <IRrecv.h>
 #include <globals.h>
 
+struct IRCode;
+
 class IrRead {
 public:
     IRrecv irrecv = IRrecv(bruceConfigPins.irRx, SAFE_STACK_BUFFER_SIZE / 2, 50);
